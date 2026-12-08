@@ -1,0 +1,13 @@
+diff --git a/README.md b/README.md
+index e36e833..aa22010 100644
+--- a/README.md
++++ b/README.md
+@@ -12,7 +12,7 @@ Rstring is a developer tool that uses [Rsync](https://linux.die.net/man/1/rsync)
+ 
+ ## Installation
+ 
+-Rstring requires Python 3.8+. We recommend using `pipx` for installation, as it installs Rstring in an isolated environment, preventing conflicts with other packages.
++Rstring requires Python 3.8+. We recommend `pipx` because it gives Rstring its own Python environment and avoids dependency conflicts.
+ 
+ ### Using pipx (recommended)
+ 

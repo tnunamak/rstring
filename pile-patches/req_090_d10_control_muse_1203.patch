@@ -1,0 +1,13 @@
+diff --git a/README.md b/README.md
+index e36e833..ec7b2fc 100644
+--- a/README.md
++++ b/README.md
+@@ -162,7 +162,7 @@ rstring -i
+ 
+ ## Pro Tips
+ 
+-1. **Start simple**: `rstring` with no arguments gives you everything in your project (filtered by .gitignore).
++1. **Start simple**: Running `rstring` with no arguments includes every file in your project that is not excluded by `.gitignore`.
+ 
+ 2. **Refer to Rsync documentation**: Rstring uses Rsync for file selection. Refer to the [Filter Rules](https://linux.die.net/man/1/rsync) section of the rsync man page to understand how include/exclude patterns work.
+ 
