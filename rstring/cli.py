@@ -89,7 +89,7 @@ For frequently used patterns, create shell aliases:
                         help="Don't use .gitignore patterns")
 
     parser.add_argument("--ref", metavar="REF", help="Collect the files as they are at a commit, branch or tag, without checking it out")
-    parser.add_argument("--changed-since", metavar="REF", help="Only files changed since REF, or since the point where REF split off, as they are at --ref (default: HEAD)")
+    parser.add_argument("--changed-since", metavar="REF", help="Only files that changed since REF, as they are at --ref (default: HEAD). For a branch that has moved on, since the point where yours split off")
 
     args, unknown_args = parser.parse_known_args()
     git_mode = args.ref is not None or args.changed_since is not None
@@ -120,7 +120,7 @@ For frequently used patterns, create shell aliases:
             return 1
         original_cwd = os.getcwd()
         try:
-            with snapshot(target_dir, args.ref or 'HEAD', args.changed_since) as (directory, selected, comparison):
+            with snapshot(target_dir, 'HEAD' if args.ref is None else args.ref, args.changed_since) as (directory, selected, comparison):
                 if not selected:
                     print("No changed files." if comparison else "No tracked files in the selected directory.", file=sys.stderr)
                     return 0

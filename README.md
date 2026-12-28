@@ -100,12 +100,12 @@ Collect the files of a commit, branch or tag without checking it out, or only th
 ```bash
 rstring --ref v1.2.0                          # Files at a commit, branch or tag
 rstring --changed-since main                  # Files changed since this branch left main
-rstring --ref v1.2.0 --changed-since v1.1.0   # Files changed between two tags
+rstring --ref v1.2.0 --changed-since v1.1.0   # Files changed from an older tag to a newer one
 ```
 
 You get whole files as they are at `--ref` (default: `HEAD`), not a diff. Work that is not committed is left out, and so are deleted files, symbolic links and submodules. Your working folder, index and branch stay as they are, and nothing is fetched: a shallow clone may lack the commit you name.
 
-`-C`, `--include`, `--exclude`, `--min-size`, `--max-size` and the output options work as usual. Other rsync options and `--interactive` don't.
+`-C`, `--include`, `--exclude` and the output options work as usual, and `--min-size` and `--max-size` limit the size of the files. Other rsync options and `--interactive` don't work here. A file that Git stores through a filter, such as Git LFS, comes out as Git stores it.
 
 ### Creating Custom Shortcuts
 

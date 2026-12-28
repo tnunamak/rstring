@@ -117,27 +117,42 @@ def snapshot(directory, ref='HEAD', since=None):
         yield out, {str(p) for p, _, _ in entries}, changed is not None
 
 
+def _bytes(option, value):
+    """A size as rsync writes it: 100, 1.5k, 1K and 1KiB count in 1024s, 1KB in 1000s."""
+    match = re.fullmatch(r'(\d+(?:\.\d+)?)(?:([bkmgt])(ib|b)?)?([+-]1)?', value.lower())
+    if not match or (match[2] == 'b' and match[3]):
+        raise RefError(f'{option} does not understand the size {value!r}.')
+    base = 1000 if match[3] == 'b' else 1024
+    return int(float(match[1]) * base ** 'bkmgt'.index(match[2] or 'b')) + int(match[4] or 0)
+
+
 def list_snapshot(args):
     """Rsync's existing filter language, but only safe snapshot-local options."""
     allowed = ('--include', '--exclude', '--max-size', '--min-size')
     valid = []
+    smallest, largest = 0, None
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg == '.':
-            pass
-        elif arg in allowed:
+        if arg in allowed:
             i += 1
             if i == len(args):
                 raise RefError(f'{arg} requires a value.')
-            valid.append(arg + '=' + args[i])
-        elif any(arg.startswith(a + '=') for a in allowed):
-            valid.append(arg)
-        else:
+            arg += '=' + args[i]
+        if any(arg.startswith(a + '=') for a in allowed):
+            # rsync ignores the size limits when it only lists files.
+            option, value = arg.split('=', 1)
+            if option == '--min-size':
+                smallest = _bytes(option, value)
+            elif option == '--max-size':
+                largest = _bytes(option, value)
+            else:
+                valid.append(arg)
+        elif arg != '.':
             raise RefError(f'Git revision mode does not accept {arg!r}; use -C and include/exclude or size filters.')
         i += 1
     try:
-        proc = subprocess.run(['rsync', '-ain', '--list-only', '--8-bit-output', *valid, '.'],
+        proc = subprocess.run(['rsync', '-ain', '--list-only', *valid, '.'],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     except FileNotFoundError:
         raise RefError('rsync is not installed; install rsync to apply Git revision filters.') from None
@@ -152,6 +167,11 @@ def list_snapshot(args):
         if raw == b'.':
             continue
         path = _safe_relative(raw.rstrip(b'/'))
-        if path.exists():
-            paths.append(str(path))
+        if not path.exists():
+            continue
+        if path.is_file():
+            size = path.stat().st_size
+            if size < smallest or (largest is not None and size > largest):
+                continue
+        paths.append(str(path))
     return paths

@@ -113,3 +113,24 @@ def test_real_rsync_filtered_revision(repo):
     with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()) as out:
         assert cli.main() is None
     assert 'a  ب.txt' not in out.getvalue() and 'new.txt' not in out.getvalue() and 'bin' in out.getvalue()
+
+
+@pytest.mark.skipif(not shutil.which('rsync'), reason='rsync system binary unavailable')
+def test_size_limits(repo):
+    (repo / 'big').write_bytes(b'x' * 1500); git(repo, 'add', 'big'); git(repo, 'commit', '-qm', 'big')
+    with snapshot(repo, 'HEAD') as (out, _, _):
+        here = os.getcwd(); os.chdir(out)
+        try:
+            files = lambda *args: {f for f in list_snapshot(list(args)) if os.path.isfile(f)}
+            assert 'big' not in files('--max-size=1k') and 'new.txt' in files('--max-size=1k')
+            assert files('--min-size', '1.4KB') == {'big'} and 'big' in files('--max-size=1.5KB')
+            with pytest.raises(RefError, match='size'):
+                files('--max-size=many')
+        finally:
+            os.chdir(here)
+
+
+def test_empty_revision_is_not_head(repo):
+    with patch.object(sys, 'argv', ['rstring', '-C', str(repo), '--ref', '', '-nc']), contextlib.redirect_stderr(io.StringIO()) as err:
+        assert cli.main() == 1
+    assert 'Unknown Git revision' in err.getvalue()
