@@ -62,8 +62,8 @@ rstring -C /path/to/project  # Change directory before processing
 
 Custom filtering:
 ```bash
-rstring --include='*.py'  # Only Python files
-rstring --include='*/' --include='*.js' --exclude='test*'  # Complex patterns
+rstring --include='*/' --include='*.py' --exclude='*'  # Only Python files
+rstring --exclude='test*' --include='*/' --include='*.js' --exclude='*'  # JavaScript except tests
 ```
 
 Get help:
@@ -80,14 +80,14 @@ rstring --summary
 
 ### Custom Filtering
 
-Rstring uses rsync's powerful include/exclude patterns:
+Rstring uses rsync's powerful include/exclude patterns. An include alone does not exclude other files. Rules are checked in order; include directories first so rsync can descend into them, except for explicitly excluded directories. Use one include per extension, and finish with `--exclude='*'` to select only matching files.
 
 ```bash
 # Include only Python files
 rstring --include='*/' --include='*.py' --exclude='*'
 
 # Include web development files, exclude tests
-rstring --include='*/' --include='*.{js,css,html}' --exclude='test*' --exclude='*'
+rstring --exclude='test*' --include='*/' --include='*.js' --include='*.css' --include='*.html' --exclude='*'
 
 # Include documentation
 rstring --include='*/' --include='*.md' --include='*.rst' --exclude='*'
@@ -113,16 +113,16 @@ For frequently used patterns, create shell aliases in your `.bashrc` or `.zshrc`
 
 ```bash
 # Python source files only
-alias rstring-py="rstring --include='*/' --include='*.py' --exclude='test*'"
+alias rstring-py="rstring --exclude='test*' --include='*/' --include='*.py' --exclude='*'"
 
 # Web development files
-alias rstring-web="rstring --include='*/' --include='*.{js,ts,css,html}' --exclude='node_modules/'"
+alias rstring-web="rstring --exclude='node_modules/' --include='*/' --include='*.js' --include='*.ts' --include='*.css' --include='*.html' --exclude='*'"
 
 # Documentation files
-alias rstring-docs="rstring --include='*/' --include='*.{md,rst,txt}' --exclude='*'"
+alias rstring-docs="rstring --include='*/' --include='*.md' --include='*.rst' --include='*.txt' --exclude='*'"
 
 # All source code (no tests, docs, or config)
-alias rstring-src="rstring --include='src/' --include='lib/' --exclude='*'"
+alias rstring-src="rstring --include='src/***' --include='lib/***' --exclude='*'"
 ```
 
 Usage:
@@ -141,10 +141,14 @@ rstring --preview-length=10
 
 ### Gitignore Integration
 
-By default, Rstring automatically excludes .gitignore patterns. To ignore .gitignore:
+Inside a Git repository, Rstring collects files Git tracks or says are not ignored, then applies your rsync filters. Tracked files remain eligible even if a later ignore pattern matches them. Git handles negations, nested ignore files and anchored patterns. Outside a Git repository, only simple exclusions from the selected folder's `.gitignore` are applied as rsync rules; Git negations and nested ignore files are not interpreted. In revision mode all selected files are tracked.
+
+To ignore .gitignore:
 ```bash
 rstring --no-gitignore
 ```
+
+Rstring always leaves out `.git` files and directories at every depth, including with `--no-gitignore`. In ordinary mode symbolic links are left out, as in revision mode.
 
 ### Interactive mode
 
@@ -157,7 +161,7 @@ rstring -i
 
 1. **Under the Hood**: Rstring efficiently selects files based on filters by running `rsync --archive --itemize-changes --dry-run --list-only <your filters>`. This means you can use Rsync's powerful include/exclude patterns to customize file selection.
 
-2. **Default Behavior**: When run without specific patterns, rstring includes all files and directories, filtered by your project's `.gitignore` file.
+2. **Default Behavior**: When run without specific patterns, rstring includes all files and directories, filtered by Git's tracked/unignored file list (or simple standalone exclusions outside Git).
 
 3. **Output Format**:
    ```
@@ -170,7 +174,7 @@ rstring -i
 
 4. **Binary Files**: Content of binary files is represented as a hexdump preview.
 
-5. **Clipboard Integration**: Output is automatically copied to clipboard unless disabled with `--no-clipboard`.
+5. **Clipboard Integration**: Output is automatically copied to clipboard unless disabled with `--no-clipboard`. On Linux it uses `wl-copy` when Wayland is active and that tool is installed; otherwise `xclip`.
 
 6. **Git Integration**: By default, Rstring respects .gitignore patterns. Use `--no-gitignore` to ignore them.
 
@@ -192,23 +196,27 @@ Here are some useful rsync patterns for different scenarios:
 
 ```bash
 # Python projects
-rstring --include='*/' --include='*.py' --exclude='__pycache__/' --exclude='test*'
+rstring --exclude='__pycache__/' --exclude='test*' --include='*/' --include='*.py' --exclude='*'
 
 # JavaScript/Node.js projects
-rstring --include='*/' --include='*.{js,ts,jsx,tsx}' --exclude='node_modules/' --exclude='test*'
+rstring --exclude='node_modules/' --exclude='test*' --include='*/' --include='*.js' --include='*.ts' --include='*.jsx' --include='*.tsx' --exclude='*'
 
 # Web projects (frontend)
-rstring --include='*/' --include='*.{js,ts,css,html,vue,svelte}' --exclude='dist/' --exclude='build/'
+rstring --exclude='dist/' --exclude='build/' --include='*/' --include='*.js' --include='*.ts' --include='*.css' --include='*.html' --include='*.vue' --include='*.svelte' --exclude='*'
 
 # Documentation only
-rstring --include='*/' --include='*.{md,rst,txt}' --exclude='*'
+rstring --include='*/' --include='*.md' --include='*.rst' --include='*.txt' --exclude='*'
 
 # Configuration files
-rstring --include='*/' --include='*.{json,yaml,yml,toml,ini}' --exclude='*'
+rstring --include='*/' --include='*.json' --include='*.yaml' --include='*.yml' --include='*.toml' --include='*.ini' --exclude='*'
 
 # Source code only (exclude tests, docs, config)
-rstring --include='src/' --include='lib/' --exclude='*'
+rstring --include='src/***' --include='lib/***' --exclude='*'
 ```
+
+## Exit codes for scripts
+
+Starting in 0.5.0, a failed clipboard transfer, missing directory or invalid option returns exit code 1 rather than success. An empty collection now also returns exit code 1 and leaves the clipboard untouched. A `--changed-since` comparison with genuinely no changes is still successful (exit code 0); changes consisting only of deleted files or links have no files to copy and return 1.
 
 ## Support and Contributing
 

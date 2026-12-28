@@ -34,10 +34,10 @@ def test_run_rsync():
     with patch('subprocess.run') as mock_run:
         mock_run.return_value = MagicMock(stdout=mock_output, stderr="")
         file_list = utils.run_rsync(["--include=*.py", "."])
-        assert file_list == ["file1.py", "file2.py", "subdir/file3.py"]
+        assert file_list == ["file1.py", "file2.py", "subdir", "subdir/file3.py"]
         mock_run.assert_called_once_with(
-            ["rsync", "-ain", "--list-only", "--include=*.py", "."],
-            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            ["rsync", "-ain", "--list-only", "--exclude=.git", "--include=*.py", "."],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
 
 
@@ -123,7 +123,8 @@ def test_print_tree():
     ("Windows", "clip"),
     ("Linux", "xclip"),
 ])
-def test_copy_to_clipboard(system, command):
+def test_copy_to_clipboard(system, command, monkeypatch):
+    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
     test_text = "Test clipboard content"
     with patch('platform.system', return_value=system):
         with patch('subprocess.run') as mock_run:
@@ -246,10 +247,9 @@ node_modules/
         patterns = parse_gitignore(f.name)
 
         expected_patterns = [
-            '--exclude=.git',
             '--exclude=__pycache__/*',
             '--exclude=*.pyc',
-            '--exclude=build',
+            '--exclude=/build',
             '--exclude=node_modules/*',
             '--exclude=.env'
         ]

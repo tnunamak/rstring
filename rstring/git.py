@@ -1,46 +1,35 @@
-import logging
+import os
 import subprocess
 
-logger = logging.getLogger(__name__)
+_UNREAD = object()
 
 
-def is_git_command_available():
+def ignored_paths(target_dir):
+    """What Git ignores below target_dir, whole folders with a final slash; None outside Git."""
     try:
-        subprocess.run(['git', '--version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
+        result = subprocess.run(['git', 'ls-files', '-oi', '--exclude-standard', '--directory', '-z', '--'],
+                                cwd=target_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'})
+    except FileNotFoundError:
+        return None
+    if result.returncode:
+        if b'not a git repository' in result.stderr:
+            return None
+        raise ValueError("Git could not determine which files are ignored.")
+    return {os.fsdecode(raw) for raw in result.stdout.split(b'\0') if raw}
 
 
-def is_ignored_by_git(target_dir, file_path):
-    try:
-        logger.debug(f"Checking if {file_path} is ignored by git in {target_dir}")
-        result = subprocess.run(
-            ['git', 'check-ignore', '-q', file_path],
-            cwd=target_dir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE
-        )
-        logger.debug(f"Git check-ignore return code for {file_path}: {result.returncode}")
-        return result.returncode == 0
-    except subprocess.CalledProcessError:
-        logger.debug(f"CalledProcessError for {file_path}")
-        return False
-    except Exception as e:
-        logger.error(f"Error checking if {file_path} is ignored by git: {str(e)}")
-        return False
+def filter_ignored_files(target_dir, file_list, ignored=_UNREAD):
+    """Drop what Git ignores. Files it does not know, as in a submodule, stay."""
+    if ignored is _UNREAD:
+        ignored = ignored_paths(target_dir)
+    if not ignored:
+        return file_list
+    if './' in ignored:  # target_dir itself is ignored
+        return []
 
+    def is_ignored(path):
+        parts = path.split('/')
+        return path in ignored or any('/'.join(parts[:n]) + '/' in ignored for n in range(1, len(parts) + 1))
 
-def filter_ignored_files(target_dir, file_list):
-    if not is_git_command_available():
-        logger.warning("Git command is not available.")
-        return file_list  # Return the original list if git is not available
-
-    logger.debug(f"Filtering ignored files in {target_dir}")
-    logger.debug(f"Original file list: {file_list}")
-    filtered_list = [
-        file_path for file_path in file_list
-        if not is_ignored_by_git(target_dir, file_path)
-    ]
-    logger.debug(f"Filtered file list: {filtered_list}")
-    return filtered_list
+    return [f for f in file_list if not is_ignored(f)]

@@ -9,47 +9,62 @@ from .utils import (
     parse_gitignore
 )
 
-from .git import filter_ignored_files
-from .ref import RefError, snapshot, list_snapshot
+from .git import filter_ignored_files, ignored_paths
+from .ref import RefError, snapshot, list_snapshot, snapshot_options
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def parse_target_directory(args):
-    """Parse target directory from arguments with -C flag and positional support."""
-    # Look for -C/--directory flag first (use the last one if multiple)
-    target_dir = None
-    remaining_args = []
-    i = 0
+# rsync options whose value may be a separate word. Keep their order and
+# values; only a standalone operand names rstring's one source directory.
+RSYNC_VALUES = {
+    '--include', '--exclude', '--filter', '-f', '--include-from', '--exclude-from',
+    '--files-from', '--min-size', '--max-size', '--modify-window', '--bwlimit',
+    '--timeout', '--contimeout', '--chmod', '--chown', '--usermap', '--groupmap',
+    '--out-format', '--log-format', '--log-file', '--log-file-format',
+    '--backup-dir', '--suffix', '--partial-dir', '--temp-dir', '-T',
+    '--compare-dest', '--copy-dest', '--link-dest', '--rsync-path', '--rsh', '-e',
+    '--address', '--port', '--sockopts', '--password-file',
+    '--block-size', '-B', '--compress-level', '--skip-compress',
+    '--checksum-choice', '--compress-choice', '--max-delete', '--stop-at',
+    '--stop-after', '--remote-option', '-M', '--info', '--debug', '--iconv',
+}
 
+
+def parse_target_directory(args, directory=None):
+    target_dir, remaining_args, i = directory, [], 0
     while i < len(args):
         arg = args[i]
-        if arg in ['-C', '--directory']:
-            if i + 1 < len(args):
-                target_dir = args[i + 1]
-                i += 2  # Skip both flag and value
-            else:
+        if arg in ('-C', '--directory'):
+            if i + 1 >= len(args):
                 raise ValueError("-C/--directory requires a directory argument")
+            if target_dir is not None:
+                raise ValueError("Specify only one directory.")
+            target_dir, i = args[i + 1], i + 2
         elif arg.startswith('--directory='):
-            target_dir = arg.split('=', 1)[1]
-            i += 1
-        else:
+            if target_dir is not None:
+                raise ValueError("Specify only one directory.")
+            target_dir, i = arg.split('=', 1)[1], i + 1
+        elif arg in RSYNC_VALUES:
+            if i + 1 >= len(args):
+                raise ValueError(f"{arg} requires a value.")
+            remaining_args.extend(args[i:i + 2])
+            i += 2
+        elif arg.startswith('-'):
             remaining_args.append(arg)
             i += 1
+        else:
+            if target_dir is not None:
+                raise ValueError("Specify only one directory.")
+            target_dir, i = arg, i + 1
+    return os.path.abspath(target_dir if target_dir is not None else '.'), remaining_args
 
-    # If no -C flag, check for positional directory argument (only the first non-flag arg)
-    if target_dir is None and remaining_args:
-        first_arg = remaining_args[0]
-        if not first_arg.startswith('-') and os.path.isdir(first_arg):
-            target_dir = first_arg
-            remaining_args = remaining_args[1:]
 
-    # Default to current directory
-    if target_dir is None:
-        target_dir = '.'
-
-    return os.path.abspath(target_dir), remaining_args
+def warn_includes(patterns):
+    has = lambda option: any(x == option or x.startswith(option + '=') for x in patterns)
+    if has('--include') and not has('--exclude'):
+        print("Warning: --include alone still includes other files; add --include='*/' before your includes and --exclude='*' last to select only those files.", file=sys.stderr)
 
 
 def get_default_patterns():
@@ -57,27 +72,32 @@ def get_default_patterns():
     return ['--include=*/']
 
 
+class ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(1, f"Error: {message}\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(
+    parser = ArgumentParser(
         description="Stringify code with rsync filtering.",
         epilog="""
 Examples:
   rstring                           # All files (gitignore filtered)
-  rstring --include='*.py'          # Only Python files
+  rstring --include='*/' --include='*.py' --exclude='*'  # Only Python files
   rstring -C /path/to/project       # Different directory
   rstring --ref v1.0 -nc             # Files at a commit, branch or tag
   rstring --changed-since main -nc   # Files changed since main, as committed
-  rstring --include='*/' --include='*.js' --exclude='test*'  # Complex patterns
+  rstring --exclude='test*' --include='*/' --include='*.js' --exclude='*'  # JavaScript except tests
 
 For frequently used patterns, create shell aliases:
-  alias rstring-py="rstring --include='*/' --include='*.py' --exclude='test*'"
-  alias rstring-web="rstring --include='*/' --include='*.{js,css,html}'"
+  alias rstring-py="rstring --exclude='test*' --include='*/' --include='*.py' --exclude='*'"
+  alias rstring-web="rstring --include='*/' --include='*.js' --include='*.css' --include='*.html' --exclude='*'"
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False
     )
 
-    parser.add_argument("-C", "--directory", help="Change to directory before processing")
+    parser.add_argument("-C", "--directory", action="append", help="Change to directory before processing")
     parser.add_argument("-i", "--interactive", action="store_true", help="Enter interactive mode")
     parser.add_argument("-nc", "--no-clipboard", action="store_true", help="Don't copy output to clipboard")
     parser.add_argument("-pl", "--preview-length", type=int, metavar="N",
@@ -100,11 +120,9 @@ For frequently used patterns, create shell aliases:
 
     # Parse target directory from -C flag or positional args
     try:
-        if args.directory:
-            target_dir = os.path.abspath(args.directory)
-            rsync_args_base = unknown_args
-        else:
-            target_dir, rsync_args_base = parse_target_directory(unknown_args)
+        if args.directory and len(args.directory) > 1:
+            raise ValueError("Specify only one directory.")
+        target_dir, rsync_args_base = parse_target_directory(unknown_args, args.directory[0] if args.directory else None)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -114,27 +132,31 @@ For frequently used patterns, create shell aliases:
         print(f"Error: Directory '{target_dir}' does not exist.", file=sys.stderr)
         return 1
 
+    warn_includes(rsync_args_base)
     if git_mode:
         if args.interactive:
             print("Error: interactive filtering is not available with Git revision options.", file=sys.stderr)
             return 1
         original_cwd = os.getcwd()
         try:
+            snapshot_options(rsync_args_base or get_default_patterns())
             with snapshot(target_dir, 'HEAD' if args.ref is None else args.ref, args.changed_since) as (directory, selected, comparison):
                 if not selected:
-                    print("No changed files." if comparison else "No tracked files in the selected directory.", file=sys.stderr)
-                    return 0
+                    if args.changed_since is not None and not comparison:
+                        print("No changed files.", file=sys.stderr)
+                        return 0
+                    print("No files matched.", file=sys.stderr)
+                    return 1
                 os.chdir(directory)
                 try:
                     patterns = rsync_args_base or get_default_patterns()
-                    if args.use_gitignore and os.path.exists('.gitignore'):
-                        patterns = parse_gitignore('.gitignore') + patterns
                     file_list = [f for f in list_snapshot(patterns)
                                  if f in selected or (os.path.isdir(f) and any(p.startswith(f + os.sep) for p in selected))]
-                    result = gather_code(file_list, args.preview_length, args.include_dirs)
-                    tree = get_tree_string(file_list, include_dirs=args.include_dirs, use_color=False)
-                    colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
-                    num_files = len([f for f in file_list if not os.path.isdir(f)])
+                    collected = []
+                    result = gather_code(file_list, args.preview_length, args.include_dirs, collected)
+                    tree = get_tree_string(collected, include_dirs=args.include_dirs, use_color=False)
+                    colored_tree = get_tree_string(collected, include_dirs=args.include_dirs)
+                    num_files = sum(os.path.isfile(f) for f in collected)
                 finally:
                     os.chdir(original_cwd)
         except RefError as e:
@@ -147,18 +169,21 @@ For frequently used patterns, create shell aliases:
         else:
             rsync_args = get_default_patterns()
 
-        # Handle gitignore in target directory
-        if args.use_gitignore:
+        # In repositories Git decides what is ignored. The standalone
+        # .gitignore approximation is only for folders Git does not manage.
+        try:
+            ignored = ignored_paths(target_dir) if args.use_gitignore else None
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        if args.use_gitignore and ignored is None:
             gitignore_path = os.path.join(target_dir, '.gitignore')
-            if os.path.exists(gitignore_path):
-                gitignore_patterns = parse_gitignore(gitignore_path)
-                rsync_args = gitignore_patterns + rsync_args
+            if os.path.isfile(gitignore_path) and not os.path.islink(gitignore_path):
+                rsync_args = parse_gitignore(gitignore_path) + rsync_args
             else:
                 print(f"Warning: No .gitignore file found in {target_dir}. Use --no-gitignore to ignore .gitignore patterns", file=sys.stderr)
 
-        # Add default source if none specified
-        if not any(arg for arg in rsync_args if not arg.startswith('--')):
-            rsync_args.append('.')
+        rsync_args.append('.')
 
         # Change to target directory for rsync execution
         original_cwd = os.getcwd()
@@ -174,20 +199,21 @@ For frequently used patterns, create shell aliases:
 
             file_list = run_rsync(rsync_args)
 
-            # Apply git filtering if in a git repository and gitignore is enabled
             if args.use_gitignore:
-                try:
-                    file_list = filter_ignored_files(target_dir, file_list)
-                except Exception as e:
-                    logger.warning(f"Git filtering failed: {e}")
+                file_list = filter_ignored_files(target_dir, file_list, ignored)
 
-            result = gather_code(file_list, args.preview_length, args.include_dirs)
-
-            tree = get_tree_string(file_list, include_dirs=args.include_dirs, use_color=False)
-            num_files = len([f for f in file_list if not os.path.isdir(f)])
+            collected = []
+            result = gather_code(file_list, args.preview_length, args.include_dirs, collected)
+            tree = get_tree_string(collected, include_dirs=args.include_dirs, use_color=False)
+            colored_tree = get_tree_string(collected, include_dirs=args.include_dirs)
+            num_files = sum(os.path.isfile(f) for f in collected)
 
         finally:
             os.chdir(original_cwd)
+
+    if not result:
+        print("No files matched.", file=sys.stderr)
+        return 1
 
     if args.summary:
         from datetime import datetime
@@ -206,11 +232,15 @@ For frequently used patterns, create shell aliases:
         result = "\n".join(result_with_summary)
 
     if args.no_clipboard:
-        print()
-        print(result)
+        try:
+            print()
+            print(result, flush=True)
+        except BrokenPipeError:
+            # Suppress a second error during Python's own stdout flush.
+            with open(os.devnull, 'w') as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
+            return 0
     else:
-        if not git_mode:
-            colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
         print(colored_tree) if len(colored_tree) > 0 else None
         chars = len(result)
         tokens = chars // 4  # Rough estimate: 1 token ≈ 4 characters
@@ -229,4 +259,4 @@ For frequently used patterns, create shell aliases:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
