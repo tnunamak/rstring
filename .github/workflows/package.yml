@@ -85,13 +85,14 @@ jobs:
       url: https://pypi.org/p/rstring
     permissions:
       id-token: write
-      contents: write
+      contents: read
 
     steps:
       # The tag, not the newest commit: the version on PyPI holds the code it names.
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -105,8 +106,12 @@ jobs:
         with:
           name: python-package-distributions
           path: dist/
+          overwrite: true
       - name: Publish distribution 📦 to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # "Re-run failed jobs" finishes a release of which PyPI already has one of the two files.
+          skip-existing: true
 
   github-release:
     needs: [release-please, build-and-publish]
