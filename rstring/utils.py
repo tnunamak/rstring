@@ -159,10 +159,17 @@ def copy_to_clipboard(text):
             subprocess.run(["clip"], input=text, text=True, check=True)
         else:
             print(f"Unsupported platform: {system}")
+            return False
+        return True
     except subprocess.CalledProcessError as e:
         print(f"Failed to copy to clipboard: {e}")
+        return False
     except FileNotFoundError:
         if system == "Linux":
             print("xclip not found. Please install xclip to enable clipboard functionality.")
         else:
             print("Clipboard functionality not available.")
+        return False
+    except (OSError, UnicodeError) as e:  # the tool cannot start, or cannot take a character of the text
+        print(f"Failed to copy to clipboard: {e}")
+        return False

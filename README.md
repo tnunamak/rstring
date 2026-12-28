@@ -12,7 +12,7 @@ Rstring is a developer tool that uses [Rsync](https://linux.die.net/man/1/rsync)
 
 ## Installation
 
-Rstring requires Python 3.8+. We recommend using `pipx` for installation, as it installs Rstring in an isolated environment, preventing conflicts with other packages.
+Rstring requires Python 3.8+ and the rsync system command. Install rsync for your operating system and check that `rsync --version` works before running Rstring. We recommend using `pipx` for installation, as it installs Rstring in an isolated environment, preventing conflicts with other packages.
 
 ### Using pipx (recommended)
 
