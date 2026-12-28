@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/tnunamak/rstring/compare/v0.4.2...v0.5.0) (2026-12-28)
+
+
+### Features
+
+* collect a commit, branch or tag, or only what changed since one ([#17](https://github.com/tnunamak/rstring/issues/17)) ([fcafcdc](https://github.com/tnunamak/rstring/commit/fcafcdcee0bee9ce6a3e9eef52d2588cd285e39f))
+
+
+### Bug Fixes
+
+* say "Copied" only when the text is in the clipboard ([#16](https://github.com/tnunamak/rstring/issues/16)) ([13899ee](https://github.com/tnunamak/rstring/commit/13899ee3dd00ef222b6e863003cfb058f68eee62))
+
 ## [0.4.2](https://github.com/tnunamak/rstring/compare/v0.4.1...v0.4.2) (2025-07-11)
 
 
