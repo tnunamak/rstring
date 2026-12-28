@@ -57,10 +57,6 @@ def get_default_patterns():
 
 
 def main():
-    if not check_rsync():
-        print("Error: rsync is not installed on this system. Please install rsync and try again.", file=sys.stderr)
-        return
-
     parser = argparse.ArgumentParser(
         description="Stringify code with rsync filtering.",
         epilog="""
@@ -90,6 +86,10 @@ For frequently used patterns, create shell aliases:
                         help="Don't use .gitignore patterns")
 
     args, unknown_args = parser.parse_known_args()
+
+    if not check_rsync():
+        print("Error: rsync is not installed on this system. Please install rsync and try again.", file=sys.stderr)
+        return 1
 
     # Parse target directory from -C flag or positional args
     try:
@@ -177,13 +177,17 @@ For frequently used patterns, create shell aliases:
     else:
         colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
         print(colored_tree) if len(colored_tree) > 0 else None
-        copy_to_clipboard(result)
-
-    if not args.no_clipboard:
-        lines = len(result.splitlines())
         chars = len(result)
         tokens = chars // 4  # Rough estimate: 1 token ≈ 4 characters
-        action = f"Collected {lines} lines ({chars:,} chars, ~{tokens:,} tokens) from {num_files}" if args.no_clipboard else f"Copied {lines} lines ({chars:,} chars, ~{tokens:,} tokens) from {num_files} files to clipboard"
+        print(f"Preparing to copy {chars:,} chars (~{tokens:,} tokens).", flush=True)
+        if chars > 1_000_000:
+            print("Large output: use --summary to inspect the collection, or --preview-length and --exclude to limit it.", flush=True)
+        if not copy_to_clipboard(result):
+            print("Nothing was copied. Run rstring --no-clipboard to print the result instead.", file=sys.stderr)
+            return 1
+
+        lines = len(result.splitlines())
+        action = f"Copied {lines} lines ({chars:,} chars, ~{tokens:,} tokens) from {num_files} files to clipboard"
         target_info = f" from {target_dir}" if target_dir != original_cwd else ""
         if 'RSTRING_TESTING' not in os.environ:
             print(f"{action}{target_info}")
