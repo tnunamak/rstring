@@ -10,6 +10,7 @@ from .utils import (
 )
 
 from .git import filter_ignored_files
+from .ref import RefError, snapshot, list_snapshot
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -64,6 +65,8 @@ Examples:
   rstring                           # All files (gitignore filtered)
   rstring --include='*.py'          # Only Python files
   rstring -C /path/to/project       # Different directory
+  rstring --ref v1.0 -nc             # Files at a commit, branch or tag
+  rstring --changed-since main -nc   # Files changed since main, as committed
   rstring --include='*/' --include='*.js' --exclude='test*'  # Complex patterns
 
 For frequently used patterns, create shell aliases:
@@ -85,9 +88,13 @@ For frequently used patterns, create shell aliases:
     parser.add_argument("-ng", "--no-gitignore", action="store_false", dest="use_gitignore",
                         help="Don't use .gitignore patterns")
 
-    args, unknown_args = parser.parse_known_args()
+    parser.add_argument("--ref", metavar="REF", help="Collect the files as they are at a commit, branch or tag, without checking it out")
+    parser.add_argument("--changed-since", metavar="REF", help="Only files changed since REF, or since the point where REF split off, as they are at --ref (default: HEAD)")
 
-    if not check_rsync():
+    args, unknown_args = parser.parse_known_args()
+    git_mode = args.ref is not None or args.changed_since is not None
+
+    if not git_mode and not check_rsync():
         print("Error: rsync is not installed on this system. Please install rsync and try again.", file=sys.stderr)
         return 1
 
@@ -107,53 +114,80 @@ For frequently used patterns, create shell aliases:
         print(f"Error: Directory '{target_dir}' does not exist.", file=sys.stderr)
         return 1
 
-    # Use provided patterns or conservative default
-    if rsync_args_base:
-        rsync_args = rsync_args_base
-    else:
-        rsync_args = get_default_patterns()
-
-    # Handle gitignore in target directory
-    if args.use_gitignore:
-        gitignore_path = os.path.join(target_dir, '.gitignore')
-        if os.path.exists(gitignore_path):
-            gitignore_patterns = parse_gitignore(gitignore_path)
-            rsync_args = gitignore_patterns + rsync_args
-        else:
-            print(f"Warning: No .gitignore file found in {target_dir}. Use --no-gitignore to ignore .gitignore patterns", file=sys.stderr)
-
-    # Add default source if none specified
-    if not any(arg for arg in rsync_args if not arg.startswith('--')):
-        rsync_args.append('.')
-
-    # Change to target directory for rsync execution
-    original_cwd = os.getcwd()
-    try:
-        os.chdir(target_dir)
-
-        if not validate_rsync_args(rsync_args):
-            print("Error: Invalid rsync arguments. Please check and try again.", file=sys.stderr)
-            return 1
-
+    if git_mode:
         if args.interactive:
-            rsync_args = interactive_mode(rsync_args, args.include_dirs)
+            print("Error: interactive filtering is not available with Git revision options.", file=sys.stderr)
+            return 1
+        original_cwd = os.getcwd()
+        try:
+            with snapshot(target_dir, args.ref or 'HEAD', args.changed_since) as (directory, selected, comparison):
+                if not selected:
+                    print("No changed files." if comparison else "No tracked files in the selected directory.", file=sys.stderr)
+                    return 0
+                os.chdir(directory)
+                try:
+                    patterns = rsync_args_base or get_default_patterns()
+                    if args.use_gitignore and os.path.exists('.gitignore'):
+                        patterns = parse_gitignore('.gitignore') + patterns
+                    file_list = [f for f in list_snapshot(patterns)
+                                 if f in selected or (os.path.isdir(f) and any(p.startswith(f + os.sep) for p in selected))]
+                    result = gather_code(file_list, args.preview_length, args.include_dirs)
+                    tree = get_tree_string(file_list, include_dirs=args.include_dirs, use_color=False)
+                    colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
+                    num_files = len([f for f in file_list if not os.path.isdir(f)])
+                finally:
+                    os.chdir(original_cwd)
+        except RefError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+    else:
+        # Use provided patterns or conservative default
+        if rsync_args_base:
+            rsync_args = rsync_args_base
+        else:
+            rsync_args = get_default_patterns()
 
-        file_list = run_rsync(rsync_args)
-
-        # Apply git filtering if in a git repository and gitignore is enabled
+        # Handle gitignore in target directory
         if args.use_gitignore:
-            try:
-                file_list = filter_ignored_files(target_dir, file_list)
-            except Exception as e:
-                logger.warning(f"Git filtering failed: {e}")
+            gitignore_path = os.path.join(target_dir, '.gitignore')
+            if os.path.exists(gitignore_path):
+                gitignore_patterns = parse_gitignore(gitignore_path)
+                rsync_args = gitignore_patterns + rsync_args
+            else:
+                print(f"Warning: No .gitignore file found in {target_dir}. Use --no-gitignore to ignore .gitignore patterns", file=sys.stderr)
 
-        result = gather_code(file_list, args.preview_length, args.include_dirs)
+        # Add default source if none specified
+        if not any(arg for arg in rsync_args if not arg.startswith('--')):
+            rsync_args.append('.')
 
-        tree = get_tree_string(file_list, include_dirs=args.include_dirs, use_color=False)
-        num_files = len([f for f in file_list if not os.path.isdir(f)])
+        # Change to target directory for rsync execution
+        original_cwd = os.getcwd()
+        try:
+            os.chdir(target_dir)
 
-    finally:
-        os.chdir(original_cwd)
+            if not validate_rsync_args(rsync_args):
+                print("Error: Invalid rsync arguments. Please check and try again.", file=sys.stderr)
+                return 1
+
+            if args.interactive:
+                rsync_args = interactive_mode(rsync_args, args.include_dirs)
+
+            file_list = run_rsync(rsync_args)
+
+            # Apply git filtering if in a git repository and gitignore is enabled
+            if args.use_gitignore:
+                try:
+                    file_list = filter_ignored_files(target_dir, file_list)
+                except Exception as e:
+                    logger.warning(f"Git filtering failed: {e}")
+
+            result = gather_code(file_list, args.preview_length, args.include_dirs)
+
+            tree = get_tree_string(file_list, include_dirs=args.include_dirs, use_color=False)
+            num_files = len([f for f in file_list if not os.path.isdir(f)])
+
+        finally:
+            os.chdir(original_cwd)
 
     if args.summary:
         from datetime import datetime
@@ -175,7 +209,8 @@ For frequently used patterns, create shell aliases:
         print()
         print(result)
     else:
-        colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
+        if not git_mode:
+            colored_tree = get_tree_string(file_list, include_dirs=args.include_dirs)
         print(colored_tree) if len(colored_tree) > 0 else None
         chars = len(result)
         tokens = chars // 4  # Rough estimate: 1 token ≈ 4 characters

@@ -93,6 +93,20 @@ rstring --include='*/' --include='*.{js,css,html}' --exclude='test*' --exclude='
 rstring --include='*/' --include='*.md' --include='*.rst' --exclude='*'
 ```
 
+### Another state of a Git repository
+
+Collect the files of a commit, branch or tag without checking it out, or only the files that changed:
+
+```bash
+rstring --ref v1.2.0                          # Files at a commit, branch or tag
+rstring --changed-since main                  # Files changed since this branch left main
+rstring --ref v1.2.0 --changed-since v1.1.0   # Files changed between two tags
+```
+
+You get whole files as they are at `--ref` (default: `HEAD`), not a diff. Work that is not committed is left out, and so are deleted files, symbolic links and submodules. Your working folder, index and branch stay as they are, and nothing is fetched: a shallow clone may lack the commit you name.
+
+`-C`, `--include`, `--exclude`, `--min-size`, `--max-size` and the output options work as usual. Other rsync options and `--interactive` don't.
+
 ### Creating Custom Shortcuts
 
 For frequently used patterns, create shell aliases in your `.bashrc` or `.zshrc`:
