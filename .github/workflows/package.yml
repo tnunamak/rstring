@@ -11,7 +11,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A release that is cut off between the tag and PyPI is not started again by the next push.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dependency-review:
@@ -56,18 +57,24 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
 
     steps:
+      # Tags the merged release pull request. The pull request itself is opened by a maintainer, because
+      # one that the built-in token opens starts no checks:
+      #   npx release-please release-pr --repo-url=tnunamak/rstring --release-type=python --token="$(gh auth token)"
       - uses: googleapis/release-please-action@v4
         id: release
         with:
-          token: ${{ secrets.MY_RELEASE_PLEASE_TOKEN }}
+          token: ${{ github.token }}
           release-type: python
-          manifest-file: .release-please-manifest.json
-          config-file: release-please-config.json
+          skip-github-pull-request: true
 
   build-and-publish:
     needs: [test, release-please]
@@ -81,7 +88,10 @@ jobs:
       contents: write
 
     steps:
+      # The tag, not the newest commit: the version on PyPI holds the code it names.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -107,7 +117,6 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v4
       - name: Download all the dists
         uses: actions/download-artifact@v4
         with:
@@ -119,24 +128,9 @@ jobs:
           inputs: >-
             ./dist/*.tar.gz
             ./dist/*.whl
-      - name: Create GitHub Release and Upload Artifacts
+      - name: Add the signed files to the GitHub release
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          echo "Creating GitHub release..."
-          gh release create '${{ needs.release-please.outputs.tag_name }}' \
-            --repo '${{ github.repository }}' \
-            --notes "Release ${{ needs.release-please.outputs.tag_name }}" \
-            || { echo "Failed to create release"; exit 1; }
-
-          echo "Uploading artifacts to release..."
           gh release upload '${{ needs.release-please.outputs.tag_name }}' dist/** \
-            --repo '${{ github.repository }}' \
-            || { echo "Failed to upload artifacts"; exit 1; }
-
-          echo "Release creation and artifact upload completed successfully"
-
-      - name: Set job output
-        if: failure()
-        run: echo "release_failed=true" >> $GITHUB_OUTPUT
+            --repo '${{ github.repository }}' --clobber
