@@ -99,6 +99,15 @@ class CliStatusTests(unittest.TestCase):
             self.assertEqual(cli.main(), 1)
         self.assertIn("rsync is not installed", errors.getvalue())
 
+    def test_wrong_input_returns_nonzero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for args, valid in ((["-C", os.path.join(folder, "missing")], True), (["-C", folder, "--no-such-flag"], False)):
+                with self.subTest(args=args), patch.object(sys, "argv", ["rstring", *args]), \
+                     patch.object(cli, "check_rsync", return_value=True), \
+                     patch.object(cli, "validate_rsync_args", return_value=valid), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(), 1)
+
     def test_module_entry_point_propagates_status(self):
         with patch.object(cli, "main", return_value=1):
             with self.assertRaises(SystemExit) as result:
@@ -125,6 +134,12 @@ class FakeTransferStatusTests(unittest.TestCase):
              patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, ["invented"])), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertIs(utils.copy_to_clipboard("invented"), False)
+
+    def test_text_or_tool_that_cannot_be_used_returns_false(self):
+        for error in (UnicodeEncodeError("ascii", "\u2713", 0, 1, "invented"), PermissionError("invented")):
+            with self.subTest(error=error), patch("platform.system", return_value="Linux"), \
+                 patch("subprocess.run", side_effect=error), contextlib.redirect_stdout(io.StringIO()):
+                self.assertIs(utils.copy_to_clipboard("invented"), False)
 
     def test_unsupported_platform_returns_false(self):
         with patch("platform.system", return_value="Invented"), \

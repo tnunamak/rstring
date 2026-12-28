@@ -170,3 +170,6 @@ def copy_to_clipboard(text):
         else:
             print("Clipboard functionality not available.")
         return False
+    except (OSError, UnicodeError) as e:  # the tool cannot start, or cannot take a character of the text
+        print(f"Failed to copy to clipboard: {e}")
+        return False

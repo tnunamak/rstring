@@ -100,12 +100,12 @@ For frequently used patterns, create shell aliases:
             target_dir, rsync_args_base = parse_target_directory(unknown_args)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
-        return
+        return 1
 
     # Validate target directory exists
     if not os.path.isdir(target_dir):
         print(f"Error: Directory '{target_dir}' does not exist.", file=sys.stderr)
-        return
+        return 1
 
     # Use provided patterns or conservative default
     if rsync_args_base:
@@ -133,7 +133,7 @@ For frequently used patterns, create shell aliases:
 
         if not validate_rsync_args(rsync_args):
             print("Error: Invalid rsync arguments. Please check and try again.", file=sys.stderr)
-            return
+            return 1
 
         if args.interactive:
             rsync_args = interactive_mode(rsync_args, args.include_dirs)
@@ -181,7 +181,7 @@ For frequently used patterns, create shell aliases:
         tokens = chars // 4  # Rough estimate: 1 token ≈ 4 characters
         print(f"Preparing to copy {chars:,} chars (~{tokens:,} tokens).", flush=True)
         if chars > 1_000_000:
-            print("Large output: use --summary to inspect the collection, or --preview-length and --exclude to limit it.", flush=True)
+            print("Large output: use --summary --no-clipboard to inspect the collection, or --preview-length and --exclude to limit it.", flush=True)
         if not copy_to_clipboard(result):
             print("Nothing was copied. Run rstring --no-clipboard to print the result instead.", file=sys.stderr)
             return 1
