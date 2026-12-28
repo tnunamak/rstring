@@ -15,16 +15,27 @@ def ignored_paths(target_dir):
     if result.returncode:
         if b'not a git repository' in result.stderr:
             return None
-        raise ValueError("Git could not determine which files are ignored.")
+        reason = os.fsdecode(result.stderr).strip().split('\n')[0]
+        raise ValueError("Git could not say which files are ignored. Repair that, or use --no-gitignore "
+                         f"to collect every file. Git's answer: {reason}")
     return {os.fsdecode(raw) for raw in result.stdout.split(b'\0') if raw}
 
 
 def filter_ignored_files(target_dir, file_list, ignored=_UNREAD):
-    """Drop what Git ignores. Files it does not know, as in a submodule, stay."""
+    """Drop what Git ignores; a submodule or nested repository follows its own rules."""
     if ignored is _UNREAD:
         ignored = ignored_paths(target_dir)
-    if not ignored:
+    if ignored is None:
         return file_list
+    ignored = set(ignored)
+    folders = set()
+    for path in file_list:
+        parts = path.split('/')[:-1]
+        folders.update('/'.join(parts[:n]) for n in range(1, len(parts) + 1))
+    for folder in folders:
+        inner = os.path.join(target_dir, folder)
+        if folder + '/' not in ignored and os.path.exists(os.path.join(inner, '.git')):
+            ignored.update(f'{folder}/{path}' for path in ignored_paths(inner) or ())
     if './' in ignored:  # target_dir itself is ignored
         return []
 

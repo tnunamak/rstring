@@ -29,7 +29,20 @@ RSYNC_VALUES = {
     '--block-size', '-B', '--compress-level', '--skip-compress',
     '--checksum-choice', '--compress-choice', '--max-delete', '--stop-at',
     '--stop-after', '--remote-option', '-M', '--info', '--debug', '--iconv',
+    '--write-batch', '--only-write-batch', '--read-batch', '--max-alloc', '--checksum-seed',
+    '--outbuf', '--early-input', '--protocol', '--stderr', '--copy-as', '--cc', '--zc', '--zl', '-@',
 }
+RSYNC_SHORT_VALUES = 'feTBM@'
+
+
+def takes_next_word(arg):
+    """True for an rsync option whose value is the next word, also at the end of a group such as -avf."""
+    if arg in RSYNC_VALUES:
+        return True
+    if arg.startswith('--') or not arg.startswith('-'):
+        return False
+    first = next((i for i, letter in enumerate(arg) if letter in RSYNC_SHORT_VALUES), None)
+    return first == len(arg) - 1
 
 
 def parse_target_directory(args, directory=None):
@@ -46,7 +59,7 @@ def parse_target_directory(args, directory=None):
             if target_dir is not None:
                 raise ValueError("Specify only one directory.")
             target_dir, i = arg.split('=', 1)[1], i + 1
-        elif arg in RSYNC_VALUES:
+        elif takes_next_word(arg):
             if i + 1 >= len(args):
                 raise ValueError(f"{arg} requires a value.")
             remaining_args.extend(args[i:i + 2])
@@ -178,7 +191,7 @@ For frequently used patterns, create shell aliases:
             return 1
         if args.use_gitignore and ignored is None:
             gitignore_path = os.path.join(target_dir, '.gitignore')
-            if os.path.isfile(gitignore_path) and not os.path.islink(gitignore_path):
+            if os.path.isfile(gitignore_path):
                 rsync_args = parse_gitignore(gitignore_path) + rsync_args
             else:
                 print(f"Warning: No .gitignore file found in {target_dir}. Use --no-gitignore to ignore .gitignore patterns", file=sys.stderr)

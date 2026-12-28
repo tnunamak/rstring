@@ -141,7 +141,7 @@ rstring --preview-length=10
 
 ### Gitignore Integration
 
-Inside a Git repository, Rstring collects files Git tracks or says are not ignored, then applies your rsync filters. Tracked files remain eligible even if a later ignore pattern matches them. Git handles negations, nested ignore files and anchored patterns. Outside a Git repository, only simple exclusions from the selected folder's `.gitignore` are applied as rsync rules; Git negations and nested ignore files are not interpreted. In revision mode all selected files are tracked.
+Inside a Git repository, Rstring collects files Git tracks or says are not ignored, then applies your rsync filters. Tracked files remain eligible even if a later ignore pattern matches them. Git handles negations, nested ignore files and anchored patterns. A submodule or a repository inside the repository follows its own rules. Outside a Git repository, only simple exclusions from the selected folder's `.gitignore` are applied as rsync rules; Git negations and nested ignore files are not interpreted. In revision mode all selected files are tracked.
 
 To ignore .gitignore:
 ```bash

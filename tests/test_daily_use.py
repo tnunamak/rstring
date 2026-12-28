@@ -106,6 +106,13 @@ def test_files_of_a_submodule_or_nested_repository_are_collected(tmp_path):
     git(app, "add", "-f", "kept/forced.log")
     res = run(app, "-nc")
     assert collected(res.stdout) == {".gitignore", ".gitmodules", "a.py", "kept/forced.log", "own/n.py", "vendor/lib.py"}
+    # Each repository follows its own rules.
+    files(app, ["own/debug.txt", "vendor/debug.txt"])
+    (app / "own" / ".gitignore").write_text("debug.txt\n")
+    (app / "vendor" / ".gitignore").write_text("debug.txt\n")
+    res = run(app, "-nc")
+    assert not {"own/debug.txt", "vendor/debug.txt"} & collected(res.stdout)
+    assert {"own/n.py", "vendor/lib.py", "own/.gitignore"} <= collected(res.stdout)
     res = run(app, "-nc", "-id")
     assert "vendor" in collected(res.stdout) and "kept/drop.log" not in collected(res.stdout)
 
@@ -270,3 +277,25 @@ def test_revision_keeps_tracked_ignored_file_and_bad_flags_fail(tmp_path):
     assert run(tmp_path, "--changed-since", "HEAD", "--invalid", "-nc").returncode == 1
     assert run(tmp_path, "--preview-length", "bad", "-nc").returncode == 1
     assert run(tmp_path, "-C", ".", "-C", ".", "-nc").returncode == 1
+
+
+@NEEDS_RSYNC
+@pytest.mark.parametrize("options", [
+    ("--write-batch", "BATCH"), ("--max-alloc", "1G"), ("--checksum-seed", "7"),
+    ("-avf", "- *.log"), ("-ave", "ssh"),
+])
+def test_value_of_an_rsync_option_is_not_the_folder(options):
+    from rstring.cli import parse_target_directory
+    target, rest = parse_target_directory([*options, "proj"])
+    assert target == str(Path("proj").resolve()) and rest == list(options)
+
+
+@NEEDS_RSYNC
+@NEEDS_GIT
+def test_broken_git_is_named_and_nothing_is_collected(tmp_path):
+    git(tmp_path, "init", "-q")
+    files(tmp_path, ["a.txt"])
+    (tmp_path / ".git" / "index").write_text("broken")
+    res = run(tmp_path, "-nc")
+    assert res.returncode == 1 and "--- a.txt" not in res.stdout
+    assert "--no-gitignore" in res.stderr and "index" in res.stderr
