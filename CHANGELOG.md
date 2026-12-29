@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/tnunamak/rstring/compare/v0.5.1...v0.5.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* collect a folder that was deleted since, and name what is left out ([#24](https://github.com/tnunamak/rstring/issues/24)) ([70f3746](https://github.com/tnunamak/rstring/commit/70f37463831f0b90f9fadf1e9158e85bb3afad98))
+* draw neighbouring folders right, and end plainly when a listing fails ([#25](https://github.com/tnunamak/rstring/issues/25)) ([53f3453](https://github.com/tnunamak/rstring/commit/53f345302b13e9dcb49bae0bcccf56add1048714))
+
 ## [0.5.1](https://github.com/tnunamak/rstring/compare/v0.5.0...v0.5.1) (2026-12-29)
 
 
