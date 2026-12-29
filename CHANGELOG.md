@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/tnunamak/rstring/compare/v0.5.0...v0.5.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* collect the files that the README promises ([#22](https://github.com/tnunamak/rstring/issues/22)) ([5d87a18](https://github.com/tnunamak/rstring/commit/5d87a180de0da5607d827099cd772bcfaac0d182))
+
 ## [0.5.0](https://github.com/tnunamak/rstring/compare/v0.4.2...v0.5.0) (2026-12-28)
 
 
