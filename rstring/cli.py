@@ -213,7 +213,11 @@ For frequently used patterns, create shell aliases:
             file_list = run_rsync(rsync_args)
 
             if args.use_gitignore:
-                file_list = filter_ignored_files(target_dir, file_list, ignored)
+                try:
+                    file_list = filter_ignored_files(target_dir, file_list, ignored)
+                except ValueError as e:
+                    print(f"Error: {e}", file=sys.stderr)
+                    return 1
 
             collected = []
             result = gather_code(file_list, args.preview_length, args.include_dirs, collected)

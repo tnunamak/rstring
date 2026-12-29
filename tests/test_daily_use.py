@@ -57,13 +57,15 @@ def test_readme_examples_and_include_warning(tmp_path):
 
 @NEEDS_RSYNC
 def test_whitespace_names_are_collected_and_counted(tmp_path):
-    names = ["two  spaces.py", " leading.txt", "tab\tfile.txt", "new\nline.txt", "plain.txt"]
+    names = ["two  spaces.py", " leading.txt", "tab\tfile.txt", "plain.txt"]
+    if sys.platform == "linux":  # the rsync of macOS writes a line break in a name differently
+        names.append("new\nline.txt")
     files(tmp_path, names)
     res = run(tmp_path, "-nc", "-ng", "-s")
     assert res.returncode == 0, res.stderr
     for name in names:
         assert f"--- {name} ---" in res.stdout, repr(name)
-    assert "Files: 5\n" in res.stdout
+    assert f"Files: {len(names)}\n" in res.stdout
 
 
 @NEEDS_RSYNC
@@ -179,6 +181,7 @@ def test_closed_stdout_is_quiet(tmp_path):
     assert "Traceback" not in err and "BrokenPipeError" not in err
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Wayland is on Linux only")
 @NEEDS_RSYNC
 @NEEDS_GIT
 def test_wayland_clipboard_and_deletion_only(tmp_path, clipboard):
@@ -299,3 +302,19 @@ def test_broken_git_is_named_and_nothing_is_collected(tmp_path):
     res = run(tmp_path, "-nc")
     assert res.returncode == 1 and "--- a.txt" not in res.stdout
     assert "--no-gitignore" in res.stderr and "index" in res.stderr
+
+
+@NEEDS_RSYNC
+@NEEDS_GIT
+def test_broken_nested_repository_is_named_unless_ignored(tmp_path):
+    files(tmp_path, ["a.txt", "mid/m.txt", "mid/build/inner/i.txt"])
+    for folder in (tmp_path, tmp_path / "mid", tmp_path / "mid/build/inner"):
+        git(folder, "init", "-q")
+    (tmp_path / "mid/build/inner/.git/index").write_text("broken")
+    res = run(tmp_path, "-nc")
+    assert res.returncode == 1 and "--- a.txt" not in res.stdout
+    assert "--no-gitignore" in res.stderr and "Traceback" not in res.stderr
+    (tmp_path / "mid/.gitignore").write_text("build/\n")
+    for seed in "012345":
+        res = run(tmp_path, "-nc", env={**ENV, "PYTHONHASHSEED": seed})
+        assert collected(res.stdout) == {"a.txt", "mid/.gitignore", "mid/m.txt"}, res.stderr
