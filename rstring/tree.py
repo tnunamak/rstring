@@ -17,7 +17,7 @@ def get_tree_string(file_list, include_dirs=False, use_color=True):
     if not file_list:
         return ""
 
-    common_prefix = os.path.commonprefix(file_list)
+    common_prefix = os.path.commonpath(file_list)
     if not os.path.isdir(common_prefix):
         common_prefix = os.path.dirname(common_prefix)
 

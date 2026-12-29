@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import subprocess
 import sys
 
 from .utils import (
@@ -125,6 +126,8 @@ For frequently used patterns, create shell aliases:
     parser.add_argument("--changed-since", metavar="REF", help="Only files that changed since REF, as they are at --ref (default: HEAD). For a branch that has moved on, since the point where yours split off")
 
     args, unknown_args = parser.parse_known_args()
+    if args.preview_length is not None and args.preview_length < 0:
+        parser.error("--preview-length requires a nonnegative integer")
     git_mode = args.ref is not None or args.changed_since is not None
 
     if not git_mode and not check_rsync():
@@ -203,14 +206,18 @@ For frequently used patterns, create shell aliases:
         try:
             os.chdir(target_dir)
 
-            if not validate_rsync_args(rsync_args):
-                print("Error: Invalid rsync arguments. Please check and try again.", file=sys.stderr)
+            try:
+                if not validate_rsync_args(rsync_args):
+                    print("Error: Invalid rsync arguments. Please check and try again.", file=sys.stderr)
+                    return 1
+
+                if args.interactive:
+                    rsync_args = interactive_mode(rsync_args, args.include_dirs)
+
+                file_list = run_rsync(rsync_args)
+            except (subprocess.CalledProcessError, OSError):
+                print("Error: rsync could not list the requested files; nothing was collected.", file=sys.stderr)
                 return 1
-
-            if args.interactive:
-                rsync_args = interactive_mode(rsync_args, args.include_dirs)
-
-            file_list = run_rsync(rsync_args)
 
             if args.use_gitignore:
                 try:
