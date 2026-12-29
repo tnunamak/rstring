@@ -2,6 +2,8 @@ import binascii
 import logging
 import os
 import platform
+import re
+import shutil
 import shlex
 import subprocess
 import sys
@@ -18,12 +20,10 @@ def parse_gitignore(gitignore_path):
     with open(gitignore_path, 'r') as f:
         lines = f.readlines()
 
-    gitignore_patterns = ['--exclude=.git']
+    gitignore_patterns = []
     for line in lines:
         line = line.strip()
-        if line and not line.startswith('#'):
-            if line.startswith('/'):
-                line = line[1:]
+        if line and not line.startswith(('#', '!')):
             if line.endswith('/'):
                 gitignore_patterns.append(f"--exclude={line}*")
             else:
@@ -41,11 +41,11 @@ def check_rsync():
 
 
 def run_rsync(args):
-    cmd = ["rsync", "-ain", "--list-only"] + args
+    cmd = ["rsync", "-ain", "--list-only", "--exclude=.git"] + args
     logger.debug(f"Rsync command: {' '.join(cmd)}")
 
     try:
-        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         logger.debug(f"Rsync stdout: {result.stdout}")
         logger.debug(f"Rsync stderr: {result.stderr}")
         return parse_rsync_output(result.stdout)
@@ -65,13 +65,20 @@ def validate_rsync_args(args):
 
 
 def parse_rsync_output(output):
+    """Read rsync list-only records without changing whitespace in filenames."""
+    if isinstance(output, str):
+        output = os.fsencode(output)
     file_list = []
-    for line in output.splitlines():
-        parts = line.split()
-        if len(parts) >= 5 and not line.endswith('/'):
-            file_path = ' '.join(parts[4:])
-            if file_path != '.':  # Exclude the root directory
-                file_list.append(file_path)
+    for line in output.split(b'\n'):
+        match = re.match(rb'^([-d])\S*\s+\S+\s+\S+\s+\S+ (.*)$', line)
+        if not match:
+            continue
+        raw = re.sub(rb'\\#([0-7]{3})', lambda m: bytes([int(m[1], 8)]), match[2])
+        name = os.fsdecode(raw.rstrip(b'/'))
+        if not name or any(part in ('', '.', '..') or part.lower() == '.git'
+                           for part in name.split('/')) or os.path.isabs(name):
+            continue
+        file_list.append(name)
     return file_list
 
 
@@ -83,11 +90,15 @@ def is_binary(file_path):
         return False
 
 
-def gather_code(file_list, preview_length=None, include_dirs=False):
+def gather_code(file_list, preview_length=None, include_dirs=False, collected=None):
     template = "--- {} ---\n{}\n\n"
     result = ""
     for file_path in file_list:
         full_path = file_path
+        # Even an explicit rsync option must not turn a link into collected text.
+        raw_path = os.path.abspath(full_path)
+        if raw_path != os.path.realpath(raw_path):
+            continue
         if os.path.isfile(full_path):
             try:
                 with open(full_path, 'rb') as file_content:
@@ -103,11 +114,15 @@ def gather_code(file_list, preview_length=None, include_dirs=False):
                     else:
                         # result += f"--- {file_path} ---\n\n"
                         result += template.format(file_path, "")
+                    if collected is not None:
+                        collected.append(file_path)
             except Exception as e:
                 logger.error(f"Error reading {file_path}: {e}")
         elif include_dirs and os.path.isdir(full_path):
             # result += f"--- {file_path} ---\n[Directory]\n\n"
             result += template.format(file_path, "[Directory]")
+            if collected is not None:
+                collected.append(file_path)
     return result[:-2]
 
 
@@ -154,7 +169,8 @@ def copy_to_clipboard(text):
         if system == "Darwin":  # macOS
             subprocess.run(["pbcopy"], input=text, text=True, check=True)
         elif system == "Linux":
-            subprocess.run(["xclip", "-selection", "clipboard"], input=text, text=True, check=True)
+            command = ["wl-copy"] if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") else ["xclip", "-selection", "clipboard"]
+            subprocess.run(command, input=text, text=True, check=True)
         elif system == "Windows":
             subprocess.run(["clip"], input=text, text=True, check=True)
         else:
@@ -166,7 +182,7 @@ def copy_to_clipboard(text):
         return False
     except FileNotFoundError:
         if system == "Linux":
-            print("xclip not found. Please install xclip to enable clipboard functionality.")
+            print("Clipboard tool not found. Install wl-copy (Wayland) or xclip (X11).")
         else:
             print("Clipboard functionality not available.")
         return False

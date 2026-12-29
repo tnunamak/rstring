@@ -6,6 +6,8 @@ import re
 import subprocess
 import tempfile
 
+from .utils import parse_rsync_output
+
 
 class RefError(ValueError):
     pass
@@ -89,7 +91,7 @@ def snapshot(directory, ref='HEAD', since=None):
             if str(error).startswith('Unknown'):
                 raise
             raise RefError(f"{since!r} and {ref!r} have no common history here; a shallow clone may lack it.") from None
-        changed = set(_git(root, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', other, target, '--').split(b'\0'))
+        changed = {raw for raw in _git(root, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', other, target, '--').split(b'\0') if raw and raw.startswith(prefix)}
     entries = []
     ignored = None
     # Read tree entries by hash, no checkout, no export-ignore/filter behavior.
@@ -114,7 +116,7 @@ def snapshot(directory, ref='HEAD', since=None):
         out = Path(tmp) / Path(directory).resolve().name
         out.mkdir()
         _blobs(root, entries + ([ignored] if ignored else []), out)
-        yield out, {str(p) for p, _, _ in entries}, changed is not None
+        yield out, {str(p) for p, _, _ in entries}, bool(changed)
 
 
 def _bytes(option, value):
@@ -126,7 +128,7 @@ def _bytes(option, value):
     return int(float(match[1]) * base ** 'bkmgt'.index(match[2] or 'b')) + int(match[4] or 0)
 
 
-def list_snapshot(args):
+def snapshot_options(args):
     """Rsync's existing filter language, but only safe snapshot-local options."""
     allowed = ('--include', '--exclude', '--max-size', '--min-size')
     valid = []
@@ -151,22 +153,21 @@ def list_snapshot(args):
         elif arg != '.':
             raise RefError(f'Git revision mode does not accept {arg!r}; use -C and include/exclude or size filters.')
         i += 1
+    return valid, smallest, largest
+
+
+def list_snapshot(args):
+    valid, smallest, largest = snapshot_options(args)
     try:
-        proc = subprocess.run(['rsync', '-ain', '--list-only', *valid, '.'],
+        proc = subprocess.run(['rsync', '-ain', '--list-only', '--exclude=.git', *valid, '.'],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     except FileNotFoundError:
         raise RefError('rsync is not installed; install rsync to apply Git revision filters.') from None
     except subprocess.CalledProcessError:
         raise RefError('Invalid rsync filters for the selected Git revision.') from None
     paths = []
-    for line in proc.stdout.splitlines():
-        match = re.match(rb'^\S+\s+\S+\s+\S+\s+\S+ (.*)$', line)
-        if not match:
-            continue
-        raw = re.sub(rb'\\#([0-7]{3})', lambda m: bytes([int(m[1], 8)]), match[1])
-        if raw == b'.':
-            continue
-        path = _safe_relative(raw.rstrip(b'/'))
+    for name in parse_rsync_output(proc.stdout):
+        path = _safe_relative(os.fsencode(name))
         if not path.exists():
             continue
         if path.is_file():
