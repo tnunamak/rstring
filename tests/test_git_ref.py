@@ -188,11 +188,16 @@ def test_absent_directory_names_requested_revision(repo):
 
 
 def test_case_collision_omits_only_conflicting_file_and_drains_blob(repo, monkeypatch, capsys):
-    # Simulate exclusive-create refusing the second spelling on Linux, not a
-    # claim that this test ran on macOS or a case-insensitive volume.
+    # The commit is made in the index, so it holds both names on a Mac too, where the clash is
+    # real. Elsewhere the refusal of the second name is simulated.
+    git(repo, 'config', 'core.ignorecase', 'false')
     for name, value in [('A.txt', 'upper'), ('a.txt', 'lower'), ('z.txt', 'last')]:
-        (repo / name).write_text(value)
-    git(repo, 'add', 'A.txt', 'a.txt', 'z.txt'); git(repo, 'commit', '-qm', 'case names')
+        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=repo, input=value.encode(),
+                              capture_output=True, check=True).stdout.decode().strip()
+        git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{name}')
+    git(repo, 'commit', '-qm', 'case names')
+    (repo / 'probe').write_text('')
+    tells_case_apart = not (repo / 'PROBE').exists()
     real_open = Path.open
 
     def collision(path, *args, **kwargs):
@@ -200,10 +205,10 @@ def test_case_collision_omits_only_conflicting_file_and_drains_blob(repo, monkey
             raise FileExistsError('simulated case-insensitive collision')
         return real_open(path, *args, **kwargs)
 
-    # On a case-sensitive filesystem both entries really are present.
-    with snapshot(repo, 'HEAD') as (out, chosen, _):
-        assert {'A.txt', 'a.txt', 'z.txt'} <= chosen
-    monkeypatch.setattr(Path, 'open', collision)
+    if tells_case_apart:
+        with snapshot(repo, 'HEAD') as (out, chosen, _):
+            assert {'A.txt', 'a.txt', 'z.txt'} <= chosen
+        monkeypatch.setattr(Path, 'open', collision)
     with snapshot(repo, 'HEAD') as (out, chosen, _):
         assert 'A.txt' in chosen and 'a.txt' not in chosen and 'z.txt' in chosen
         assert (out / 'A.txt').read_text() == 'upper'
