@@ -141,7 +141,7 @@ For frequently used patterns, create shell aliases:
         return 1
 
     # Validate target directory exists
-    if not os.path.isdir(target_dir):
+    if not git_mode and not os.path.isdir(target_dir):
         print(f"Error: Directory '{target_dir}' does not exist.", file=sys.stderr)
         return 1
 

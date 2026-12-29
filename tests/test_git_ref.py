@@ -134,3 +134,79 @@ def test_empty_revision_is_not_head(repo):
     with patch.object(sys, 'argv', ['rstring', '-C', str(repo), '--ref', '', '-nc']), contextlib.redirect_stderr(io.StringIO()) as err:
         assert cli.main() == 1
     assert 'Unknown Git revision' in err.getvalue()
+
+
+def test_inner_repository_error_names_folder(repo):
+    from rstring.git import filter_ignored_files
+
+    inner = repo / 'libs' / 'broken'
+    inner.mkdir(parents=True)
+    git(inner, 'init', '-q')
+    (inner / 'own.txt').write_text('invented')
+    (inner / '.git' / 'index').write_bytes(b'invalid index header')
+    with pytest.raises(ValueError) as error:
+        filter_ignored_files(repo, ['libs/broken/own.txt'], ignored=set())
+    assert 'libs/broken' in str(error.value)
+    assert "Git's answer:" in str(error.value)
+
+
+def test_ambiguous_revision_points_to_tag_and_names_branch(repo, capsys):
+    git(repo, 'branch', 'v1', 'topic')
+    with snapshot(repo, 'v1') as (out, chosen, _):
+        assert 'gone' in chosen and (out / 'gone').read_text() == 'deleted'
+    message = capsys.readouterr().err
+    assert 'v1' in message and 'tag' in message.lower() and 'refs/heads/v1' in message
+    with snapshot(repo, 'refs/heads/v1') as (out, chosen, _):
+        assert 'gone' not in chosen and 'new.txt' in chosen
+    assert capsys.readouterr().err == ''
+    git(repo, 'tag', 'topic', 'refs/heads/topic')
+    with snapshot(repo, 'topic') as (_, chosen, _):
+        assert 'new.txt' in chosen
+    assert capsys.readouterr().err == ''
+
+
+def test_collect_directory_deleted_since_revision(repo):
+    folder = repo / 'removed' / 'nested'
+    folder.mkdir(parents=True)
+    (folder / 'one.txt').write_text('from history\n')
+    git(repo, 'add', 'removed'); git(repo, 'commit', '-qm', 'old directory')
+    git(repo, 'tag', 'has-directory')
+    git(repo, 'rm', '-qr', 'removed'); git(repo, 'commit', '-qm', 'remove directory')
+    assert not folder.exists()
+    args = ['rstring', '-C', str(folder), '--ref', 'has-directory', '-nc']
+    with patch.object(sys, 'argv', args), patch.object(cli, 'list_snapshot', return_value=['one.txt']), contextlib.redirect_stdout(io.StringIO()) as out:
+        assert cli.main() is None
+    assert out.getvalue() == '\n--- one.txt ---\nfrom history\n'
+    assert not folder.exists()
+
+
+def test_absent_directory_names_requested_revision(repo):
+    folder = repo / 'absent' / 'nested'
+    with patch.object(sys, 'argv', ['rstring', '-C', str(folder), '--ref', 'v1', '-nc']), contextlib.redirect_stderr(io.StringIO()) as err:
+        assert cli.main() == 1
+    assert str(folder) in err.getvalue() and 'v1' in err.getvalue() and 'does not exist' in err.getvalue()
+
+
+def test_case_collision_omits_only_conflicting_file_and_drains_blob(repo, monkeypatch, capsys):
+    # Simulate exclusive-create refusing the second spelling on Linux, not a
+    # claim that this test ran on macOS or a case-insensitive volume.
+    for name, value in [('A.txt', 'upper'), ('a.txt', 'lower'), ('z.txt', 'last')]:
+        (repo / name).write_text(value)
+    git(repo, 'add', 'A.txt', 'a.txt', 'z.txt'); git(repo, 'commit', '-qm', 'case names')
+    real_open = Path.open
+
+    def collision(path, *args, **kwargs):
+        if path.name == 'a.txt' and args and args[0] == 'xb':
+            raise FileExistsError('simulated case-insensitive collision')
+        return real_open(path, *args, **kwargs)
+
+    # On a case-sensitive filesystem both entries really are present.
+    with snapshot(repo, 'HEAD') as (out, chosen, _):
+        assert {'A.txt', 'a.txt', 'z.txt'} <= chosen
+    monkeypatch.setattr(Path, 'open', collision)
+    with snapshot(repo, 'HEAD') as (out, chosen, _):
+        assert 'A.txt' in chosen and 'a.txt' not in chosen and 'z.txt' in chosen
+        assert (out / 'A.txt').read_text() == 'upper'
+        assert (out / 'z.txt').read_text() == 'last'
+    message = capsys.readouterr().err
+    assert 'a.txt' in message and 'left out' in message.lower()

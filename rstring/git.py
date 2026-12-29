@@ -41,7 +41,11 @@ def filter_ignored_files(target_dir, file_list, ignored=_UNREAD):
     for folder in sorted(folders, key=lambda path: path.count('/')):
         inner = os.path.join(target_dir, folder)
         if not is_ignored(folder) and os.path.exists(os.path.join(inner, '.git')):
-            ignored.update(f'{folder}/{path}' for path in ignored_paths(inner) or ())
+            try:
+                nested = ignored_paths(inner)
+            except ValueError as error:
+                raise ValueError(f"{folder}: {error}") from None
+            ignored.update(f'{folder}/{path}' for path in nested or ())
     if './' in ignored:  # target_dir itself is ignored
         return []
 
