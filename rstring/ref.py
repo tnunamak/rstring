@@ -32,8 +32,9 @@ def _commit(root, name):
             raise RefError(f"Unknown or unavailable Git revision {name!r}; this is a shallow clone and may lack the commit.") from None
         raise RefError(f"Unknown Git revision {name!r}.") from None
 
-    # Git's short-name precedence is retained. Check exact refs, not revision
-    # expressions: an annotated tag is compared by its peeled commit.
+    # Git's short-name precedence is retained. An annotated tag is compared by its
+    # peeled commit. NAME~1 and NAME^ start from the same choice; NAME@{1} is always the branch.
+    name = re.split(r'[~^]', name)[0]
     if not name.startswith('refs/'):
         tag, branch = f'refs/tags/{name}', f'refs/heads/{name}'
         try:
@@ -45,9 +46,10 @@ def _commit(root, name):
             pass
         else:
             if tag_commit != branch_commit:
-                if chosen == tag_commit:
+                base = _git(root, 'rev-parse', '--verify', '--end-of-options', name + '^{commit}').decode('ascii').strip()
+                if base == tag_commit:
                     print(f"Warning: Git revision {name!r} names both a tag and a branch; using the tag. Use {branch} for the branch.", file=sys.stderr)
-                elif chosen == branch_commit:
+                elif base == branch_commit:
                     print(f"Warning: Git revision {name!r} names both a tag and a branch; using the branch. Use {tag} for the tag.", file=sys.stderr)
     return chosen
 
@@ -154,6 +156,8 @@ def snapshot(directory, ref='HEAD', since=None):
             continue
         meta, raw = record.split(b'\t', 1)
         mode, kind, oid = meta.split()
+        if kind == b'commit' and not exists_now and prefix.startswith(raw + b'/'):
+            raise RefError(f"{os.fsdecode(raw)!r} was a submodule in Git revision {ref!r}; its files are not kept in this repository.")
         if not raw.startswith(prefix):
             continue
         directory_in_tree = True

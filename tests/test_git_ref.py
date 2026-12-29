@@ -215,3 +215,24 @@ def test_case_collision_omits_only_conflicting_file_and_drains_blob(repo, monkey
         assert (out / 'z.txt').read_text() == 'last'
     message = capsys.readouterr().err
     assert 'a.txt' in message and 'left out' in message.lower()
+
+
+@pytest.mark.parametrize('expression', ['v1~1', 'v1^', 'v1^{commit}'])
+def test_name_of_a_tag_and_a_branch_is_told_in_an_expression_too(repo, capsys, expression):
+    for number in ('one', 'two', 'three'):
+        (repo / 'n.txt').write_text(number); git(repo, 'add', 'n.txt'); git(repo, 'commit', '-qm', number)
+    git(repo, 'tag', '-f', 'v1', 'HEAD~1'); git(repo, 'branch', 'v1')
+    with snapshot(repo, expression):
+        pass
+    message = capsys.readouterr().err
+    assert "'v1' names both a tag and a branch; using the tag" in message and 'refs/heads/v1' in message
+
+
+@pytest.mark.parametrize('folder', ['sub', 'sub/inner'])
+def test_removed_submodule_is_called_one(repo, folder):
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    git(repo, 'update-index', '--add', '--cacheinfo', f'160000,{head},sub'); git(repo, 'commit', '-qm', 'submodule')
+    git(repo, 'rm', '-q', '--cached', 'sub'); git(repo, 'commit', '-qm', 'removed')
+    with pytest.raises(RefError, match="'sub' was a submodule in Git revision 'HEAD~1'"):
+        with snapshot(repo / folder, 'HEAD~1'):
+            pass
