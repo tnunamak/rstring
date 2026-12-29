@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 from .utils import parse_rsync_output
@@ -24,12 +25,33 @@ def _git(cwd, *args):
 
 def _commit(root, name):
     try:
-        return _git(root, 'rev-parse', '--verify', '--end-of-options', name + '^{commit}').decode('ascii').strip()
+        chosen = _git(root, 'rev-parse', '--verify', '--end-of-options', name + '^{commit}').decode('ascii').strip()
     except RefError:
         shallow = _git(root, 'rev-parse', '--is-shallow-repository').strip() == b'true'
         if shallow:
             raise RefError(f"Unknown or unavailable Git revision {name!r}; this is a shallow clone and may lack the commit.") from None
         raise RefError(f"Unknown Git revision {name!r}.") from None
+
+    # Git's short-name precedence is retained. An annotated tag is compared by its
+    # peeled commit. NAME~1 and NAME^ start from the same choice; NAME@{1} is always the branch.
+    name = re.split(r'[~^]', name)[0]
+    if not name.startswith('refs/'):
+        tag, branch = f'refs/tags/{name}', f'refs/heads/{name}'
+        try:
+            _git(root, 'show-ref', '--verify', '--hash', tag)
+            _git(root, 'show-ref', '--verify', '--hash', branch)
+            tag_commit = _git(root, 'rev-parse', '--verify', '--end-of-options', tag + '^{commit}').decode('ascii').strip()
+            branch_commit = _git(root, 'rev-parse', '--verify', '--end-of-options', branch + '^{commit}').decode('ascii').strip()
+        except RefError:
+            pass
+        else:
+            if tag_commit != branch_commit:
+                base = _git(root, 'rev-parse', '--verify', '--end-of-options', name + '^{commit}').decode('ascii').strip()
+                if base == tag_commit:
+                    print(f"Warning: Git revision {name!r} names both a tag and a branch; using the tag. Use {branch} for the branch.", file=sys.stderr)
+                elif base == branch_commit:
+                    print(f"Warning: Git revision {name!r} names both a tag and a branch; using the branch. Use {tag} for the tag.", file=sys.stderr)
+    return chosen
 
 
 def _safe_relative(raw):
@@ -42,8 +64,13 @@ def _safe_relative(raw):
 
 def _blobs(root, entries, out):
     """A single batch reader avoids one Git process per blob. Never dereference links."""
+    written = set()
     if not entries:
-        return
+        return written
+    # On a case-insensitive volume, parents with two spellings can silently
+    # alias even when the final filenames are different. Preserve the first
+    # spelling and report the other rather than silently omitting it in rsync.
+    folders = {}
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1'}
     with subprocess.Popen(['git', '-C', str(root), 'cat-file', '--batch'], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as proc:
@@ -54,32 +81,60 @@ def _blobs(root, entries, out):
                 if len(header) != 3 or header[0] != oid or header[1] != b'blob':
                     raise RefError('A requested Git blob is unavailable (possibly a shallow/partial clone).')
                 remaining = int(header[2]); dest = out / path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with dest.open('xb') as f:
+                try:
+                    parent = out
+                    for part in path.parts[:-1]:
+                        parent = parent / part
+                        key = tuple(p.casefold() for p in parent.relative_to(out).parts)
+                        earlier = folders.get(key)
+                        if earlier is not None and earlier != parent and parent.exists() and parent.samefile(earlier):
+                            raise FileExistsError(str(parent))
+                        parent.mkdir(exist_ok=True)
+                        folders.setdefault(key, parent)
+                    file = dest.open('xb')
+                except (FileExistsError, NotADirectoryError, IsADirectoryError):
+                    file = None
+                    print(f"Warning: Git path {str(path)!r} was left out because its name conflicts with another path on this filesystem.", file=sys.stderr)
+                # Drain omitted blobs too, so later paths keep their own content.
+                with file if file is not None else contextlib.nullcontext():
                     while remaining:
                         block = proc.stdout.read(min(remaining, 65536))
                         if not block:
                             raise RefError('Git blob ended unexpectedly.')
-                        f.write(block); remaining -= len(block)
+                        if file is not None:
+                            file.write(block)
+                        remaining -= len(block)
                 if proc.stdout.read(1) != b'\n':
                     raise RefError('Git blob response is incomplete.')
-                if mode == b'100755':
-                    dest.chmod(0o700)
+                if file is not None:
+                    if mode == b'100755':
+                        dest.chmod(0o700)
+                    written.add(path)
             proc.stdin.close()
             if proc.wait():
                 raise RefError('Git could not finish reading blobs.')
         finally:
             if proc.poll() is None:
                 proc.kill()
+    return written
 
 
 @contextlib.contextmanager
 def snapshot(directory, ref='HEAD', since=None):
+    requested = Path(directory).resolve()
+    exists_now = requested.is_dir()
+    anchor = requested
+    while not anchor.is_dir() and anchor.parent != anchor:
+        anchor = anchor.parent
     try:
-        root = Path(os.fsdecode(_git(directory, 'rev-parse', '--show-toplevel').rstrip(b'\n')))
-        prefix = _git(directory, 'rev-parse', '--show-prefix').rstrip(b'\n')
+        root = Path(os.fsdecode(_git(anchor, 'rev-parse', '--show-toplevel').rstrip(b'\n')))
+        prefix = _git(anchor, 'rev-parse', '--show-prefix').rstrip(b'\n')
     except (RefError, FileNotFoundError):
+        if not exists_now:
+            raise RefError(f"Directory {str(requested)!r} does not exist and no Git repository was found.") from None
         raise RefError('Not a Git repository (or Git is unavailable).') from None
+    if anchor != requested:
+        prefix += os.fsencode(requested.relative_to(anchor).as_posix()) + b'/'
     target = _commit(root, ref)
     changed = None
     if since is not None:
@@ -94,14 +149,18 @@ def snapshot(directory, ref='HEAD', since=None):
         changed = {raw for raw in _git(root, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', other, target, '--').split(b'\0') if raw and raw.startswith(prefix)}
     entries = []
     ignored = None
+    directory_in_tree = not prefix
     # Read tree entries by hash, no checkout, no export-ignore/filter behavior.
     for record in _git(root, 'ls-tree', '-r', '-z', target).split(b'\0'):
         if not record:
             continue
         meta, raw = record.split(b'\t', 1)
         mode, kind, oid = meta.split()
+        if kind == b'commit' and not exists_now and prefix.startswith(raw + b'/'):
+            raise RefError(f"{os.fsdecode(raw)!r} was a submodule in Git revision {ref!r}; its files are not kept in this repository.")
         if not raw.startswith(prefix):
             continue
+        directory_in_tree = True
         # The legacy collector does not serialize symlink targets or fetch submodules.
         if mode not in (b'100644', b'100755') or kind != b'blob':
             continue
@@ -111,12 +170,14 @@ def snapshot(directory, ref='HEAD', since=None):
                 ignored = entry
             continue
         entries.append(entry)
+    if not exists_now and not directory_in_tree:
+        raise RefError(f"Directory {str(requested)!r} does not exist in Git revision {ref!r}.")
     with tempfile.TemporaryDirectory(prefix='rstring-ref-') as tmp:
         # Preserve the name shown at the root of the tree.
         out = Path(tmp) / Path(directory).resolve().name
         out.mkdir()
-        _blobs(root, entries + ([ignored] if ignored else []), out)
-        yield out, {str(p) for p, _, _ in entries}, bool(changed)
+        written = _blobs(root, entries + ([ignored] if ignored else []), out)
+        yield out, {str(p) for p, _, _ in entries if p in written}, bool(changed)
 
 
 def _bytes(option, value):
